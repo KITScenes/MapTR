@@ -259,4 +259,8 @@ def main():
 
 
 if __name__ == '__main__':
+    # mmcv's init_dist sets the start method to 'spawn' when none is set, and spawned dataloader workers need a
+    # picklable dataset: the nuScenes base class holds nuscenes-devkit's DetectionConfig, whose class_names is a
+    # dict_keys ("cannot pickle 'dict_keys' object"). Fork the workers (as MapQR's MapTRv2 does).
+    torch.multiprocessing.set_start_method('fork')
     main()

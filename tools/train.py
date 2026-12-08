@@ -147,8 +147,9 @@ def main():
         # use config filename as default work_dir if cfg.work_dir is None
         cfg.work_dir = osp.join('./work_dirs',
                                 osp.splitext(osp.basename(args.config))[0])
-    # if args.resume_from is not None:
-    if args.resume_from is not None and osp.isfile(args.resume_from):
+    if args.resume_from is not None:
+        if not osp.isfile(args.resume_from):  # a wrong path must not start a fresh training silently
+            raise FileNotFoundError(f'--resume-from {args.resume_from}: no such checkpoint file')
         cfg.resume_from = args.resume_from
     if args.gpu_ids is not None:
         cfg.gpu_ids = args.gpu_ids
@@ -256,4 +257,8 @@ def main():
 
 
 if __name__ == '__main__':
+    # mmcv's init_dist sets the start method to 'spawn' when none is set, and spawned dataloader workers need a
+    # picklable dataset: the nuScenes base class holds nuscenes-devkit's DetectionConfig, whose class_names is a
+    # dict_keys ("cannot pickle 'dict_keys' object"). Fork the workers (as MapQR's MapTRv2 does).
+    torch.multiprocessing.set_start_method('fork')
     main()

@@ -4,6 +4,13 @@ import mmcv
 from mmdet.datasets.builder import PIPELINES
 from mmcv.parallel import DataContainer as DC
 import torch
+
+# img_decoder 'dali'/'gpu' (KITScenes): the images are DeferredJpegs; the transforms below record their steps on them,
+# replayed after decoding on the model's device (decode_deferred_images in the detector's forward)
+from ...kitscenes_loading import (DeferredJpeg, draw_photometric, record_normalize, record_pad, record_photometric,
+                                  record_resize)
+
+
 @PIPELINES.register_module()
 class PadMultiViewImage(object):
     """Pad the multi-view image.
@@ -16,6 +23,8 @@ class PadMultiViewImage(object):
         pad_val (float, optional): Padding value, 0 by default.
     """
 
+    supports_deferred_images = True
+
     def __init__(self, size=None, size_divisor=None, pad_val=0):
         self.size = size
         self.size_divisor = size_divisor
@@ -26,14 +35,17 @@ class PadMultiViewImage(object):
 
     def _pad_img(self, results):
         """Pad images according to ``self.size``."""
-        if self.size is not None:
+        ori_shape = [img.shape for img in results['img']]
+        if isinstance(results['img'][0], DeferredJpeg):  # recorded in place: the shapes before
+            padded_img = [record_pad(img, self.size, self.size_divisor, self.pad_val) for img in results['img']]
+        elif self.size is not None:
             padded_img = [mmcv.impad(
                 img, shape=self.size, pad_val=self.pad_val) for img in results['img']]
         elif self.size_divisor is not None:
             padded_img = [mmcv.impad_to_multiple(
                 img, self.size_divisor, pad_val=self.pad_val) for img in results['img']]
         
-        results['ori_shape'] = [img.shape for img in results['img']]
+        results['ori_shape'] = ori_shape
         results['img'] = padded_img
         results['img_shape'] = [img.shape for img in padded_img]
         results['pad_shape'] = [img.shape for img in padded_img]
@@ -127,6 +139,8 @@ class NormalizeMultiviewImage(object):
             default is true.
     """
 
+    supports_deferred_images = True
+
     def __init__(self, mean, std, to_rgb=True):
         self.mean = np.array(mean, dtype=np.float32)
         self.std = np.array(std, dtype=np.float32)
@@ -142,7 +156,11 @@ class NormalizeMultiviewImage(object):
                 result dict.
         """
 
-        results['img'] = [mmcv.imnormalize(img, self.mean, self.std, self.to_rgb) for img in results['img']]
+        if isinstance(results['img'][0], DeferredJpeg):
+            for img in results['img']:
+                record_normalize(img, self.mean, self.std, self.to_rgb)
+        else:
+            results['img'] = [mmcv.imnormalize(img, self.mean, self.std, self.to_rgb) for img in results['img']]
         results['img_norm_cfg'] = dict(
             mean=self.mean, std=self.std, to_rgb=self.to_rgb)
         return results
@@ -173,6 +191,8 @@ class PhotoMetricDistortionMultiViewImage:
         hue_delta (int): delta of hue.
     """
 
+    supports_deferred_images = True
+
     def __init__(self,
                  brightness_delta=32,
                  contrast_range=(0.5, 1.5),
@@ -191,6 +211,13 @@ class PhotoMetricDistortionMultiViewImage:
             dict: Result dict with images distorted.
         """
         imgs = results['img']
+        if isinstance(imgs[0], DeferredJpeg):
+            # the draws of the loop below: same numpy random stream, same order, with the final channel swap
+            for img in imgs:
+                record_photometric(img, draw_photometric(
+                    self.brightness_delta, (self.contrast_lower, self.contrast_upper),
+                    (self.saturation_lower, self.saturation_upper), self.hue_delta, rng=random, swap=True))
+            return results
         new_imgs = []
         for img in imgs:
             assert img.dtype == np.float32, \
@@ -299,6 +326,8 @@ class CustomCollect3D(object):
             'sample_idx', 'pcd_scale_factor', 'pcd_rotation', 'pts_filename')
     """
 
+    supports_deferred_images = True  # touches no image
+
     def __init__(self,
                  keys,
                  meta_keys=('filename', 'ori_shape', 'img_shape', 'lidar2img',
@@ -351,6 +380,8 @@ class RandomScaleImageMultiViewImage(object):
         scales
     """
 
+    supports_deferred_images = True
+
     def __init__(self, scales=[]):
         self.scales = scales
         assert len(self.scales)==1
@@ -370,8 +401,12 @@ class RandomScaleImageMultiViewImage(object):
         scale_factor = np.eye(4)
         scale_factor[0, 0] *= rand_scale
         scale_factor[1, 1] *= rand_scale
-        results['img'] = [mmcv.imresize(img, (x_size[idx], y_size[idx]), return_scale=False) for idx, img in
-                          enumerate(results['img'])]
+        if isinstance(results['img'][0], DeferredJpeg):
+            for idx, img in enumerate(results['img']):
+                record_resize(img, y_size[idx], x_size[idx])
+        else:
+            results['img'] = [mmcv.imresize(img, (x_size[idx], y_size[idx]), return_scale=False) for idx, img in
+                              enumerate(results['img'])]
         lidar2img = [scale_factor @ l2i for l2i in results['lidar2img']]
         img_aug_matrix = [scale_factor for _ in results['lidar2img']]
         results['lidar2img'] = lidar2img

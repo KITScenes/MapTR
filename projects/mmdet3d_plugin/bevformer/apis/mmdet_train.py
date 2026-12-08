@@ -162,6 +162,8 @@ def custom_train_detector(model,
             cfg.data.val.pipeline = replace_ImageToTensor(
                 cfg.data.val.pipeline)
         val_dataset = custom_build_dataset(cfg.data.val, dict(test_mode=True))
+        if hasattr(val_dataset, 'eval_gt_dir') and val_dataset.eval_gt_dir is None:
+            val_dataset.eval_gt_dir = cfg.work_dir  # KITScenes: the evaluation GT goes to the work dir
 
         val_dataloader = build_dataloader(
             val_dataset,

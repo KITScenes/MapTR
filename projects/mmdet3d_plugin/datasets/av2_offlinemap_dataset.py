@@ -15,6 +15,7 @@ from mmcv.parallel import DataContainer as DC
 import random
 
 from .nuscenes_dataset import CustomNuScenesDataset
+from ..kitscenes_loading import DeferredJpegs, is_deferred
 from nuscenes.map_expansion.map_api import NuScenesMap, NuScenesMapExplorer
 from nuscenes.eval.common.utils import quaternion_yaw, Quaternion
 from shapely import affinity, ops
@@ -920,8 +921,11 @@ class CustomAV2OfflineLocalMapDataset(CustomNuScenesDataset):
                 prev_pos = copy.deepcopy(tmp_pos)
                 prev_angle = copy.deepcopy(tmp_angle)
 
-        queue[-1]['img'] = DC(torch.stack(imgs_list),
-                              cpu_only=False, stack=True)
+        if is_deferred(imgs_list):  # img_decoder 'dali'/'gpu' (KITScenes): decoded in the detector's forward
+            queue[-1]['img'] = DC(DeferredJpegs(imgs_list), cpu_only=True)
+        else:
+            queue[-1]['img'] = DC(torch.stack(imgs_list),
+                                  cpu_only=False, stack=True)
         queue[-1]['img_metas'] = DC(metas_map, cpu_only=True)
         queue = queue[-1]
         return queue

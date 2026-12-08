@@ -2,7 +2,10 @@
 import numba
 import numpy as np
 import warnings
-from numba.errors import NumbaPerformanceWarning
+try:
+    from numba.core.errors import NumbaPerformanceWarning
+except ImportError:  # numba < 0.49 (the pinned 0.48 has no Python 3.9 build)
+    from numba.errors import NumbaPerformanceWarning
 
 from mmdet3d.core.bbox import box_np_ops
 

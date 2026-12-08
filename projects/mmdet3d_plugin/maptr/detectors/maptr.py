@@ -6,6 +6,7 @@ from mmdet.models import DETECTORS
 from mmdet3d.core import bbox3d2result
 from mmdet3d.models.detectors.mvx_two_stage import MVXTwoStageDetector
 from projects.mmdet3d_plugin.models.utils.grid_mask import GridMask
+from projects.mmdet3d_plugin.kitscenes_loading import decode_deferred_images, has_deferred_images
 from mmcv.runner import force_fp32, auto_fp16
 from mmdet3d.ops import Voxelization, DynamicScatter
 from mmdet3d.models import builder
@@ -158,6 +159,8 @@ class MapTR(MVXTwoStageDetector):
         list[list[dict]]), with the outer list indicating test time
         augmentations.
         """
+        if has_deferred_images(kwargs.get('img')):  # img_decoder 'dali'/'gpu' (KITScenes): JPEGs decoded on this device
+            kwargs['img'] = decode_deferred_images(kwargs['img'], next(self.parameters()).device)
         if return_loss:
             return self.forward_train(**kwargs)
         else:

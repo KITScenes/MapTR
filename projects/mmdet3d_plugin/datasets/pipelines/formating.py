@@ -9,6 +9,8 @@ from mmdet.datasets.builder import PIPELINES
 from mmdet.datasets.pipelines import to_tensor
 from mmdet3d.datasets.pipelines import DefaultFormatBundle3D
 
+from ...kitscenes_loading import DeferredJpegs, is_deferred
+
 @PIPELINES.register_module()
 class CustomDefaultFormatBundle3D(DefaultFormatBundle3D):
     """Default formatting bundle.
@@ -36,4 +38,25 @@ class CustomDefaultFormatBundle3D(DefaultFormatBundle3D):
         results['gt_map_masks'] = DC(
             to_tensor(results['gt_map_masks']), stack=True)
 
+        return results
+
+
+@PIPELINES.register_module()
+class MultiViewFormatBundle3D(DefaultFormatBundle3D):
+    """``DefaultFormatBundle3D`` that also passes deferred JPEGs (``img_decoder`` ``"dali"``/``"gpu"``) on.
+
+    Decoded images are formatted as by ``DefaultFormatBundle3D`` ((N, C, H, W) tensor, ``stack=True``); deferred
+    ones become ``DC(DeferredJpegs, cpu_only=True)``, which the detector decodes into the same tensor on its device
+    (``decode_deferred_images`` at the start of ``forward``).
+    """
+
+    supports_deferred_images = True
+
+    def __call__(self, results):
+        img = results.get('img')
+        if not is_deferred(img):
+            return super().__call__(results)
+        results.pop('img')
+        results = super().__call__(results)
+        results['img'] = DC(DeferredJpegs(img), cpu_only=True)
         return results
